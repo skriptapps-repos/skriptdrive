@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" aria-label="Logo Skript Drive">
+  <defs>
+    <linearGradient id="drive-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e3a8a" />
+      <stop offset="55%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+
+    <linearGradient id="glass-sheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0" />
+    </linearGradient>
+
+    <filter id="soft-shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#0f172a" flood-opacity="0.30" />
+    </filter>
+  </defs>
+
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#drive-bg)" />
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#glass-sheen)" />
+  <rect x="26" y="26" width="460" height="460" rx="110" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="4" />
+
+  <g filter="url(#soft-shadow)">
+    <!-- Carte principale blanche -->
+    <rect x="118" y="118" width="256" height="268" rx="34" fill="#ffffff" />
+
+    <!-- Onglet de dossier stylisé -->
+    <path d="M 148 164 A 14 14 0 0 1 162 150 H 214 L 232 168 H 330 A 14 14 0 0 1 344 182 V 296 A 14 14 0 0 1 330 310 H 162 A 14 14 0 0 1 148 296 Z" fill="#e0f2fe" stroke="#0284c7" stroke-width="5" stroke-linejoin="round" />
+
+    <!-- Lignes d'aperçu / éditeur rapide intégrées -->
+    <rect x="174" y="202" width="112" height="14" rx="7" fill="#0284c7" fill-opacity="0.85" />
+    <rect x="174" y="232" width="140" height="14" rx="7" fill="#38bdf8" fill-opacity="0.75" />
+    <rect x="174" y="262" width="88" height="14" rx="7" fill="#94a3b8" fill-opacity="0.6" />
+  </g>
+
+  <!-- Badge d'angle (vitesse / instantané) -->
+  <g transform="translate(338, 332)" filter="url(#soft-shadow)">
+    <circle cx="0" cy="0" r="52" fill="#0f172a" stroke="#ffffff" stroke-width="6" />
+    <polygon points="4,-24 -16,4 0,4 -6,24 16,-4 0,-4" fill="#38bdf8" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" />
+  </g>
+</svg>
