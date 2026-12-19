@@ -53,7 +53,7 @@ fn release_card(ui: &mut egui::Ui, r: &Release, latest: bool) {
     egui::Frame::none()
         .fill(alpha(f.pal.soft, 0.7))
         .rounding(Rounding::same(f.r + 4.0))
-        .stroke(Stroke::new(1.0, f.pal.line))
+        .stroke(Stroke::new(1.0_f32, f.pal.line))
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());

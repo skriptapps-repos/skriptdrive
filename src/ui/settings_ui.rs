@@ -177,7 +177,7 @@ fn grid(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
         .fill(alpha(f.pal.soft, 0.55))
         .rounding(Rounding::same(f.r + 3.0))
-        .stroke(Stroke::new(1.0, f.pal.line))
+        .stroke(Stroke::new(1.0_f32, f.pal.line))
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
             egui::Grid::new(id).num_columns(2).min_col_width(230.0).spacing(vec2(24.0, 12.0)).show(ui, add);
@@ -237,7 +237,7 @@ fn preset_card(ui: &mut Ui, p: &theme::Preset, selected: bool) -> egui::Response
         painter.add(fx::flow_shape(rect, rr, hov, 0.8, 110.0, ui.ctx().input(|i| i.time)));
     }
     let ring = if selected { f.pal.accent2 } else { mix(f.pal.line, f.pal.accent, hov) };
-    painter.rect_stroke(rect, rr, Stroke::new(if selected { 2.0 } else { 1.0 }, ring));
+    painter.rect_stroke(rect, rr, Stroke::new(if selected { 2.0_f32 } else { 1.0 }, ring));
     resp
 }
 
@@ -250,7 +250,7 @@ fn accent_chip(ui: &mut Ui, a: [u8; 3], b: [u8; 3], name: &str, selected: bool) 
     painter.circle_filled(rect.center(), 10.0 + 2.0 * hov, ca);
     painter.circle_filled(rect.center() + vec2(4.5, 4.5), 5.0, cb);
     if selected {
-        painter.circle_stroke(rect.center(), 13.0, Stroke::new(2.0, f.pal.text));
+        painter.circle_stroke(rect.center(), 13.0, Stroke::new(2.0_f32, f.pal.text));
     }
     resp.on_hover_text(name)
 }

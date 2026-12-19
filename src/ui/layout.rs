@@ -219,7 +219,7 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, st: &Settings, is_act
     let f = theme::fx();
     let mut frame = fx::panel_frame(&f, Margin::ZERO, 8.0);
     if split && is_active {
-        frame.stroke = Stroke::new(1.5, alpha(f.pal.accent, 0.75));
+        frame.stroke = Stroke::new(1.5_f32, alpha(f.pal.accent, 0.75));
     }
     frame.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
@@ -304,7 +304,7 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, st: &Settings, is_act
                     egui::Frame::none()
                         .fill(f.pal.input)
                         .rounding(egui::Rounding::same(f.r))
-                        .stroke(Stroke::new(1.0, f.pal.line))
+                        .stroke(Stroke::new(1.0_f32, f.pal.line))
                         .inner_margin(Margin::symmetric(4.0, 1.0))
                         .show(ui, |ui| {
                             egui::ScrollArea::horizontal().max_width(max_w).stick_to_right(true).auto_shrink([true, true]).show(ui, |ui| {

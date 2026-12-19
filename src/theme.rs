@@ -249,7 +249,7 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
     v.override_text_color = None;
     v.panel_fill = Color32::TRANSPARENT;
     v.window_fill = alpha(p.panel, 0.98);
-    v.window_stroke = Stroke::new(1.0, p.line_strong);
+    v.window_stroke = Stroke::new(1.0_f32, p.line_strong);
     v.window_rounding = Rounding::same(f.panel_r + 2.0);
     v.menu_rounding = Rounding::same(r + 2.0);
     let shadow = |dy: f32, blur: f32, a: u8| Shadow {
@@ -265,38 +265,38 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
     v.code_bg_color = p.soft;
     v.hyperlink_color = p.accent2;
     v.selection.bg_fill = alpha(p.accent, if f.dark { 0.40 } else { 0.26 });
-    v.selection.stroke = Stroke::new(1.0, p.accent2);
+    v.selection.stroke = Stroke::new(1.0_f32, p.accent2);
 
     let rounding = Rounding::same(r);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.panel;
     w.noninteractive.weak_bg_fill = p.panel;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, p.text2);
+    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.line);
+    w.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text2);
     w.noninteractive.rounding = rounding;
 
     w.inactive.bg_fill = p.soft;
     w.inactive.weak_bg_fill = alpha(p.soft, 0.7);
-    w.inactive.bg_stroke = Stroke::new(1.0, p.line);
-    w.inactive.fg_stroke = Stroke::new(1.0, p.text);
+    w.inactive.bg_stroke = Stroke::new(1.0_f32, p.line);
+    w.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
     w.inactive.rounding = rounding;
 
     w.hovered.bg_fill = p.hover;
     w.hovered.weak_bg_fill = p.hover;
-    w.hovered.bg_stroke = Stroke::new(1.0, alpha(p.accent2, 0.65));
-    w.hovered.fg_stroke = Stroke::new(1.5, p.text);
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, alpha(p.accent2, 0.65));
+    w.hovered.fg_stroke = Stroke::new(1.5_f32, p.text);
     w.hovered.rounding = rounding;
 
     w.active.bg_fill = alpha(p.accent, 0.35);
     w.active.weak_bg_fill = alpha(p.accent, 0.35);
-    w.active.bg_stroke = Stroke::new(1.0, p.accent);
-    w.active.fg_stroke = Stroke::new(1.5, p.text);
+    w.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
+    w.active.fg_stroke = Stroke::new(1.5_f32, p.text);
     w.active.rounding = rounding;
 
     w.open.bg_fill = p.hover;
     w.open.weak_bg_fill = p.hover;
-    w.open.bg_stroke = Stroke::new(1.0, p.line_strong);
-    w.open.fg_stroke = Stroke::new(1.0, p.text);
+    w.open.bg_stroke = Stroke::new(1.0_f32, p.line_strong);
+    w.open.fg_stroke = Stroke::new(1.0_f32, p.text);
     w.open.rounding = rounding;
 
     let fs = s.font_size;

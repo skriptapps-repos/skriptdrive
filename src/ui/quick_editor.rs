@@ -394,11 +394,11 @@ impl QuickEditor {
     }
 }
 
-fn text_view(ui: &mut egui::Ui, d: &mut TextDoc, numbers: bool) {
+fn text_view(ui: &mut egui::Ui, d: &mut TextDoc, show_numbers: bool) {
     let weak = ui.visuals().weak_text_color();
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
         ui.horizontal_top(|ui| {
-            if numbers {
+            if show_numbers {
                 ui.add(egui::Label::new(RichText::new(d.numbers.as_str()).monospace().color(weak)).selectable(false));
             }
             if d.read_only {

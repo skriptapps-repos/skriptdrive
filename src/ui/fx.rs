@@ -231,7 +231,7 @@ pub fn tab(ui: &mut Ui, id: Id, label: &str, selected: bool, closable: bool, vis
 
     if sel_t > 0.0 {
         painter.rect_filled(rect, f.r, alpha(f.pal.accent, 0.20 * sel_t * a));
-        painter.rect_stroke(rect, f.r, Stroke::new(1.0, alpha(f.pal.accent, 0.55 * sel_t * a)));
+        painter.rect_stroke(rect, f.r, Stroke::new(1.0_f32, alpha(f.pal.accent, 0.55 * sel_t * a)));
         let y = rect.bottom() - 2.0;
         let bar = Rect::from_min_max(pos2(rect.left() + 10.0, y - 1.0), pos2(rect.right() - 10.0, y + 1.0));
         painter.rect_filled(bar, 1.0, alpha(f.pal.accent2, 0.9 * sel_t * a));
@@ -414,7 +414,7 @@ pub fn window_frame(vis: f32) -> egui::Frame {
         rounding: Rounding::same(f.panel_r + 2.0),
         shadow: shadow(&f, 14.0, 40.0, 150.0, e),
         fill: alpha(f.pal.panel, 0.985 * e),
-        stroke: Stroke::new(1.0, alpha(f.pal.line_strong, e)),
+        stroke: Stroke::new(1.0_f32, alpha(f.pal.line_strong, e)),
     }
 }
 
@@ -466,7 +466,7 @@ pub fn popup_frame(vis: f32) -> egui::Frame {
         rounding: Rounding::same(f.r + 4.0),
         shadow: shadow(&f, 8.0, 26.0, 140.0, e),
         fill: alpha(f.pal.panel, 0.975 * e),
-        stroke: Stroke::new(1.0, alpha(f.pal.line_strong, e)),
+        stroke: Stroke::new(1.0_f32, alpha(f.pal.line_strong, e)),
     }
 }
 
@@ -478,7 +478,7 @@ pub fn panel_frame(f: &Fx, outer: Margin, inner: f32) -> egui::Frame {
         rounding: Rounding::same(f.panel_r),
         shadow: shadow(f, 6.0, 22.0, 90.0, 1.0),
         fill: alpha(f.pal.panel, f.glass_a),
-        stroke: Stroke::new(1.0, f.pal.line),
+        stroke: Stroke::new(1.0_f32, f.pal.line),
     }
 }
 
@@ -547,7 +547,7 @@ pub fn paint_background(ctx: &Context, s: &Settings) {
         }
         Background::Grid => {
             let step = 32.0;
-            let st = Stroke::new(1.0, alpha(f.pal.accent, 0.10));
+            let st = Stroke::new(1.0_f32, alpha(f.pal.accent, 0.10));
             let mut x = rect.left();
             while x < rect.right() {
                 painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], st);
