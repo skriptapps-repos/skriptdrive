@@ -5,12 +5,17 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use eframe::egui;
 
+use crate::changelog;
 use crate::core::drives::{self, Drive};
 use crate::core::file_ops;
 use crate::core::fs_reader::{self, Entry, Listing, Sort, SortKey};
+use crate::editor::loader;
+use crate::settings::{self, Mode, Settings};
+use crate::theme;
 use crate::ui::context_popup::{self, ContextState};
+use crate::ui::fx::{self, Dialog};
 use crate::ui::quick_editor::QuickEditor;
-use crate::ui::{layout, Action};
+use crate::ui::{changelog_ui, layout, settings_ui, Action};
 
 // ───────────────────────── Modèle ─────────────────────────
 
@@ -32,6 +37,12 @@ pub struct Tab {
     pub addr_edit: Option<String>,
     pub addr_focus: bool,
     pub scroll_to: Option<usize>,
+    /// Animations : création, fermeture en cours, dernière navigation, ligne survolée.
+    pub born: Instant,
+    pub closing: Option<Instant>,
+    pub enter: Instant,
+    pub hl_cur: Option<usize>,
+    pub hl_prev: Option<usize>,
 }
 
 impl Tab {
@@ -53,6 +64,11 @@ impl Tab {
             addr_edit: None,
             addr_focus: false,
             scroll_to: None,
+            born: Instant::now(),
+            closing: None,
+            enter: Instant::now(),
+            hl_cur: None,
+            hl_prev: None,
         }
     }
 
@@ -113,16 +129,23 @@ pub struct SkriptDrive {
     pub drives: Vec<Drive>,
     pub quick: Vec<(String, PathBuf)>,
     pub favorites: Vec<PathBuf>,
-    pub show_hidden: bool,
-    pub show_sidebar: bool,
+    pub settings: Settings,
+    pub logo: Option<egui::TextureHandle>,
     pub editor: QuickEditor,
     pub status: String,
     pub tasks_running: usize,
 
-    context: Option<ContextState>,
+    applied: Settings,
+    launch: Settings,
+    dirty_since: Option<Instant>,
+    releases: Vec<changelog::Release>,
+    settings_dlg: Dialog<()>,
+    settings_state: settings_ui::State,
+    changelog_dlg: Dialog<()>,
+    context: Dialog<ContextState>,
     clip: Option<Clip>,
-    confirm_delete: Option<Vec<PathBuf>>,
-    rename: Option<(PathBuf, String)>,
+    confirm_delete: Dialog<Vec<PathBuf>>,
+    rename: Dialog<(PathBuf, String)>,
     rename_focus: bool,
 
     next_id: u64,
@@ -186,22 +209,26 @@ fn save_favorites(favs: &[PathBuf]) {
     }
 }
 
-fn configure_style(ctx: &egui::Context) {
-    let mut v = egui::Visuals::dark();
-    v.selection.bg_fill = egui::Color32::from_rgb(2, 132, 199); // bleu du logo
-    ctx.set_visuals(v);
-    ctx.style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        s.spacing.button_padding = egui::vec2(6.0, 3.0);
-    });
-}
-
 // ───────────────────────── Application ─────────────────────────
 
 impl SkriptDrive {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>) -> Self {
-        configure_style(&cc.egui_ctx);
+    pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>, settings: Settings) -> Self {
+        theme::apply(&cc.egui_ctx, &settings);
+        theme::apply_fonts(&cc.egui_ctx, settings.ui_font);
+        loader::apply_limits(
+            settings.max_edit_mb,
+            settings.image_max_mb,
+            settings.max_image_dim,
+            settings.hex_kb,
+            settings.debounce_ms,
+        );
         let ctx = cc.egui_ctx.clone();
+
+        let logo = image::load_from_memory(crate::LOGO_PNG).ok().map(|img| {
+            let rgba = img.into_rgba8();
+            let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+            ctx.load_texture("skript-logo", ci, egui::TextureOptions::LINEAR)
+        });
 
         let (list_tx, list_rx) = unbounded();
         let (drive_tx, drive_rx) = unbounded();
@@ -219,15 +246,22 @@ impl SkriptDrive {
             drives: Vec::new(),
             quick: quick_access(),
             favorites: load_favorites(),
-            show_hidden: false,
-            show_sidebar: true,
+            settings_state: settings_ui::State::new(&settings),
+            applied: settings.clone(),
+            launch: settings.clone(),
+            settings,
+            logo,
             editor: QuickEditor::new(),
             status: String::new(),
             tasks_running: 0,
-            context: None,
+            dirty_since: None,
+            releases: changelog::parse(),
+            settings_dlg: Dialog::new(),
+            changelog_dlg: Dialog::new(),
+            context: Dialog::new(),
             clip: None,
-            confirm_delete: None,
-            rename: None,
+            confirm_delete: Dialog::new(),
+            rename: Dialog::new(),
             rename_focus: false,
             next_id: 2,
             next_req: 0,
@@ -241,6 +275,9 @@ impl SkriptDrive {
         };
         app.load_tab(&ctx, 0, 0);
         app.refresh_drives(&ctx);
+        if app.settings.last_seen_version != changelog::VERSION {
+            app.changelog_dlg.open(());
+        }
         if let Some(p) = preview {
             app.editor.open_file(&ctx, p);
         }
@@ -294,6 +331,7 @@ impl SkriptDrive {
             t.filter.clear();
             t.addr_edit = None;
             t.scroll_to = Some(0);
+            t.enter = Instant::now();
         }
         self.load_tab(ctx, pane, ti);
     }
@@ -336,7 +374,7 @@ impl SkriptDrive {
     // ── Réception des résultats d'arrière-plan ──
 
     fn poll(&mut self, ctx: &egui::Context) {
-        let sh = self.show_hidden;
+        let sh = self.settings.show_hidden;
         while let Ok(l) = self.list_rx.try_recv() {
             'outer: for pane in &mut self.panes {
                 for t in &mut pane.tabs {
@@ -387,10 +425,11 @@ impl SkriptDrive {
             }
         }
 
-        if self.last_drive_refresh.elapsed() > Duration::from_secs(15) {
+        let every = Duration::from_secs(self.settings.drive_refresh_s.max(3) as u64);
+        if self.last_drive_refresh.elapsed() > every {
             self.refresh_drives(ctx);
         }
-        ctx.request_repaint_after(Duration::from_secs(15));
+        ctx.request_repaint_after(every);
     }
 
     fn handle_dropped(&mut self, ctx: &egui::Context) {
@@ -406,7 +445,12 @@ impl SkriptDrive {
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         use egui::{Event, Key, Modifiers as M};
-        if ctx.wants_keyboard_input() || self.confirm_delete.is_some() || self.rename.is_some() {
+        if ctx.wants_keyboard_input()
+            || self.confirm_delete.is_open()
+            || self.rename.is_open()
+            || self.settings_dlg.is_open()
+            || self.changelog_dlg.is_open()
+        {
             return;
         }
         // Rien à faire sans événement clavier (évite tout calcul à chaque frame).
@@ -433,6 +477,9 @@ impl SkriptDrive {
             )
         });
 
+        if pressed(M::COMMAND, Key::Comma) {
+            actions.push(Action::OpenSettings);
+        }
         if pressed(M::COMMAND | M::SHIFT, Key::N) {
             let dir = self.tab_mut(ap).path.clone();
             actions.push(Action::NewFolder(dir));
@@ -453,7 +500,7 @@ impl SkriptDrive {
             actions.push(Action::NewTab(ap, None));
         }
         if pressed(M::COMMAND, Key::W) {
-            let (n, i) = (self.panes[ap].tabs.len(), self.panes[ap].active);
+            let (n, i) = (self.panes[ap].tabs.iter().filter(|t| t.closing.is_none()).count(), self.panes[ap].active);
             if n > 1 {
                 actions.push(Action::CloseTab(ap, i));
             }
@@ -580,23 +627,31 @@ impl SkriptDrive {
             }
             Action::CloseTab(p, i) => {
                 let pane = &mut self.panes[p];
-                if pane.tabs.len() > 1 && i < pane.tabs.len() {
-                    pane.tabs.remove(i);
-                    if pane.active >= pane.tabs.len() {
-                        pane.active = pane.tabs.len() - 1;
-                    } else if pane.active > i {
-                        pane.active -= 1;
+                let live = pane.tabs.iter().filter(|t| t.closing.is_none()).count();
+                if live > 1 && i < pane.tabs.len() && pane.tabs[i].closing.is_none() {
+                    pane.tabs[i].closing = Some(Instant::now());
+                    if pane.active == i {
+                        let next = (i + 1..pane.tabs.len())
+                            .find(|&k| pane.tabs[k].closing.is_none())
+                            .or_else(|| (0..i).rev().find(|&k| pane.tabs[k].closing.is_none()));
+                        if let Some(n) = next {
+                            pane.active = n;
+                            pane.tabs[n].enter = Instant::now();
+                        }
                     }
                 }
             }
             Action::SwitchTab(p, i) => {
-                if i < self.panes[p].tabs.len() {
+                if i < self.panes[p].tabs.len() && self.panes[p].tabs[i].closing.is_none() {
+                    if self.panes[p].active != i {
+                        self.panes[p].tabs[i].enter = Instant::now();
+                    }
                     self.panes[p].active = i;
                     self.active_pane = p;
                 }
             }
             Action::Sort(p, key) => {
-                let sh = self.show_hidden;
+                let sh = self.settings.show_hidden;
                 let t = self.tab_mut(p);
                 if t.sort.key == key {
                     t.sort.ascending = !t.sort.ascending;
@@ -642,7 +697,7 @@ impl SkriptDrive {
                 }
                 let paths = if target.is_some() { t.selected_paths() } else { Vec::new() };
                 let dir = t.path.clone();
-                self.context = Some(ContextState { pos, pane, target, target_is_dir: is_dir, paths, dir });
+                self.context.reopen(ContextState { pos, pane, target, target_is_dir: is_dir, paths, dir });
             }
             Action::Terminal(dir) => {
                 if let Err(e) = file_ops::open_terminal(&dir) {
@@ -675,10 +730,16 @@ impl SkriptDrive {
             }
             Action::Rename(path) => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                self.rename = Some((path, name));
+                self.rename.open((path, name));
                 self.rename_focus = true;
             }
-            Action::Delete(paths) => self.confirm_delete = Some(paths),
+            Action::Delete(paths) => {
+                if self.settings.confirm_delete {
+                    self.confirm_delete.open(paths);
+                } else {
+                    self.delete_job(ctx, paths);
+                }
+            }
             Action::NewFolder(dir) => {
                 self.spawn_task(ctx, "Nouveau dossier", move || {
                     file_ops::new_folder(&dir).map(|_| ()).map_err(|e| e.to_string())
@@ -713,15 +774,8 @@ impl SkriptDrive {
                     self.active_pane = 0;
                 }
             }
-            Action::ToggleHidden => {
-                self.show_hidden = !self.show_hidden;
-                let sh = self.show_hidden;
-                for pane in &mut self.panes {
-                    for t in &mut pane.tabs {
-                        t.rebuild_view(sh);
-                    }
-                }
-            }
+            Action::ToggleHidden => self.settings.show_hidden = !self.settings.show_hidden, // vues reconstruites par sync_settings
+            Action::ToggleSidebar => self.settings.show_sidebar = !self.settings.show_sidebar,
             Action::ToggleEditor => {
                 if self.editor.open {
                     self.editor.request_close();
@@ -734,6 +788,88 @@ impl SkriptDrive {
                     }
                 }
             }
+            Action::OpenSettings => {
+                self.settings_state.on_open(&self.settings);
+                self.settings_dlg.open(());
+            }
+            Action::OpenChangelog => self.changelog_dlg.open(()),
+            Action::OpenConfigDir => {
+                if let Some(d) = settings::config_dir() {
+                    let _ = std::fs::create_dir_all(&d);
+                    let _ = file_ops::open_default(&d);
+                }
+            }
+            Action::Restart => {
+                settings::save(&self.settings);
+                if let Ok(exe) = std::env::current_exe() {
+                    if std::process::Command::new(exe).spawn().is_ok() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+            }
+        }
+    }
+
+    fn delete_job(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        self.spawn_task(ctx, "Suppression", move || {
+            for p in &paths {
+                file_ops::delete_permanent(p).map_err(|e| format!("{} : {e}", p.display()))?;
+            }
+            Ok(())
+        });
+    }
+
+    /// Supprime les onglets dont l'animation de fermeture est terminée.
+    fn reap_tabs(&mut self) {
+        for pane in &mut self.panes {
+            let mut i = 0;
+            while i < pane.tabs.len() {
+                let done = pane.tabs[i].closing.map_or(false, |c| fx::progress(c, 0.22) >= 1.0);
+                if done && pane.tabs.len() > 1 {
+                    pane.tabs.remove(i);
+                    if pane.active > i {
+                        pane.active -= 1;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            if pane.active >= pane.tabs.len() {
+                pane.active = pane.tabs.len() - 1;
+            }
+        }
+    }
+
+    /// Applique les paramètres modifiés (thème, polices, limites) et les enregistre (debounce).
+    fn sync_settings(&mut self, ctx: &egui::Context) {
+        if self.settings != self.applied {
+            let prev = std::mem::replace(&mut self.applied, self.settings.clone());
+            let s = &self.settings;
+            theme::apply(ctx, s);
+            if prev.ui_font != s.ui_font {
+                theme::apply_fonts(ctx, s.ui_font);
+            }
+            loader::apply_limits(s.max_edit_mb, s.image_max_mb, s.max_image_dim, s.hex_kb, s.debounce_ms);
+            if prev.show_hidden != s.show_hidden {
+                let sh = s.show_hidden;
+                for pane in &mut self.panes {
+                    for t in &mut pane.tabs {
+                        t.rebuild_view(sh);
+                    }
+                }
+            }
+            self.dirty_since = Some(Instant::now());
+        } else if ctx.style().visuals.dark_mode != (self.settings.mode != Mode::Light) {
+            // egui a basculé sur le thème du système : on remet le nôtre.
+            theme::apply(ctx, &self.settings);
+        }
+        if let Some(t) = self.dirty_since {
+            if t.elapsed() >= Duration::from_millis(400) {
+                settings::save(&self.settings);
+                self.dirty_since = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(450));
+            }
         }
     }
 
@@ -741,86 +877,96 @@ impl SkriptDrive {
 
     fn show_dialogs(&mut self, ctx: &egui::Context) {
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let danger = theme::fx().pal.danger;
 
-        if let Some(paths) = self.confirm_delete.clone() {
+        // Suppression
+        let vis = self.confirm_delete.visibility(ctx);
+        if let Some(paths) = self.confirm_delete.data().cloned() {
+            let active = self.confirm_delete.is_open();
             let mut decision: Option<bool> = None;
-            egui::Window::new("Supprimer définitivement ?")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    if paths.len() == 1 {
-                        let n = paths[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        ui.label(format!("« {n} » sera supprimé définitivement."));
-                    } else {
-                        ui.label(format!("{} éléments seront supprimés définitivement.", paths.len()));
-                    }
-                    ui.weak("Irréversible (la corbeille arrive avec win32/).");
+            fx::scrim(ctx, vis, false);
+            fx::modal(ctx, "skript_delete", vis, None, |ui| {
+                ui.label(egui::RichText::new("Supprimer définitivement ?").strong().size(15.0));
+                ui.add_space(4.0);
+                if paths.len() == 1 {
+                    let n = paths[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    ui.label(format!("« {n} » sera supprimé définitivement."));
+                } else {
+                    ui.label(format!("{} éléments seront supprimés définitivement.", paths.len()));
+                }
+                ui.weak("Irréversible (la corbeille arrive avec win32/).");
+                ui.add_space(8.0);
+                ui.add_enabled_ui(active, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.button("Supprimer").clicked() {
+                        if fx::button(ui, egui::RichText::new("Supprimer").color(danger)).clicked() {
                             decision = Some(true);
                         }
-                        if ui.button("Annuler").clicked() {
+                        if fx::button(ui, "Annuler").clicked() {
                             decision = Some(false);
                         }
                     });
                 });
-            if esc {
+            });
+            if esc && active {
                 decision = Some(false);
             }
             match decision {
                 Some(true) => {
-                    self.confirm_delete = None;
-                    self.spawn_task(ctx, "Suppression", move || {
-                        for p in &paths {
-                            file_ops::delete_permanent(p).map_err(|e| format!("{} : {e}", p.display()))?;
-                        }
-                        Ok(())
-                    });
+                    self.confirm_delete.close();
+                    self.delete_job(ctx, paths);
                 }
-                Some(false) => self.confirm_delete = None,
+                Some(false) => self.confirm_delete.close(),
                 None => {}
             }
         }
 
-        if let Some((path, mut name)) = self.rename.clone() {
+        // Renommage
+        let vis = self.rename.visibility(ctx);
+        if let Some((path, mut name)) = self.rename.data().cloned() {
+            let active = self.rename.is_open();
+            let focus = self.rename_focus && active;
             let mut decision: Option<bool> = None;
-            let focus = self.rename_focus;
-            egui::Window::new("Renommer")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(320.0));
-                    if focus {
-                        r.request_focus();
-                    }
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        decision = Some(true);
-                    }
+            fx::scrim(ctx, vis, false);
+            fx::modal(ctx, "skript_rename", vis, None, |ui| {
+                ui.label(egui::RichText::new("Renommer").strong().size(15.0));
+                ui.add_space(6.0);
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(320.0));
+                if focus {
+                    r.request_focus();
+                }
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    decision = Some(true);
+                }
+                ui.add_space(8.0);
+                ui.add_enabled_ui(active, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.button("Renommer").clicked() {
+                        if fx::button(ui, "Renommer").clicked() {
                             decision = Some(true);
                         }
-                        if ui.button("Annuler").clicked() {
+                        if fx::button(ui, "Annuler").clicked() {
                             decision = Some(false);
                         }
                     });
                 });
+            });
             self.rename_focus = false;
-            if esc {
+            if esc && active {
                 decision = Some(false);
             }
             match decision {
                 Some(true) => {
-                    self.rename = None;
+                    self.rename.close();
                     let new = name.trim().to_owned();
                     self.spawn_task(ctx, "Renommage", move || {
                         file_ops::rename(&path, &new).map(|_| ()).map_err(|e| e.to_string())
                     });
                 }
-                Some(false) => self.rename = None,
-                None => self.rename = Some((path, name)),
+                Some(false) => self.rename.close(),
+                None => {
+                    if let Some(d) = self.rename.data_mut() {
+                        d.1 = name;
+                    }
+                }
             }
         }
     }
@@ -828,23 +974,61 @@ impl SkriptDrive {
 
 impl eframe::App for SkriptDrive {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.sync_settings(ctx);
         self.poll(ctx);
         self.handle_dropped(ctx);
+        self.reap_tabs();
+        fx::paint_background(ctx, &self.settings);
 
         let mut actions: Vec<Action> = Vec::new();
         self.handle_shortcuts(ctx, &mut actions);
         layout::show(self, ctx, &mut actions);
 
-        let closed = if let Some(st) = &self.context {
-            context_popup::show(ctx, st, self.clip.is_some(), &mut actions)
-        } else {
-            false
-        };
-        if closed {
-            self.context = None;
+        // Menu contextuel (glisse + fondu, ouverture et fermeture)
+        let can_paste = self.clip.is_some();
+        let vis = self.context.visibility(ctx);
+        let open = self.context.is_open();
+        let mut ctx_close = false;
+        if let Some(st) = self.context.data() {
+            ctx_close = context_popup::show(ctx, st, vis, open, can_paste, &mut actions);
+        }
+        if ctx_close && open {
+            self.context.close();
         }
 
         self.show_dialogs(ctx);
+
+        // Échap ferme la fenêtre du dessus (Nouveautés avant Paramètres).
+        let mut esc = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.confirm_delete.is_open() && !self.rename.is_open();
+
+        let vis = self.changelog_dlg.visibility(ctx);
+        if vis > 0.001 {
+            let open = self.changelog_dlg.is_open();
+            let close = changelog_ui::show(ctx, &self.releases, self.logo.as_ref(), vis, open);
+            if open && (close || esc) {
+                self.changelog_dlg.close();
+                self.settings.last_seen_version = changelog::VERSION.to_string();
+                esc = false;
+            }
+        }
+
+        let vis = self.settings_dlg.visibility(ctx);
+        if vis > 0.001 {
+            let open = self.settings_dlg.is_open();
+            let close = settings_ui::show(
+                ctx,
+                &mut self.settings_state,
+                &mut self.settings,
+                &self.launch,
+                self.logo.as_ref(),
+                vis,
+                open,
+                &mut actions,
+            );
+            if open && (close || esc) {
+                self.settings_dlg.close();
+            }
+        }
 
         for a in actions {
             self.apply(ctx, a);

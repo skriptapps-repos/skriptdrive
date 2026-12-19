@@ -1,6 +1,6 @@
 [package]
 name = "skript-drive"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["Skript Apps"]
 description = "Skript Drive — explorateur de fichiers Windows ultra-rapide, 100 % Rust"
@@ -26,6 +26,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 notify = "6"
 ignore = "0.4"
 walkdir = "2"
+
+# Paramètres persistants
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 # Divers
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

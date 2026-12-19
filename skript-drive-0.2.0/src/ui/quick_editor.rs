@@ -8,6 +8,8 @@ use eframe::egui::{self, Color32, RichText, TextStyle, TextWrapMode, TextureHand
 
 use crate::core::fs_reader::human_size;
 use crate::editor::loader::{self, Document, Loader};
+use crate::theme;
+use crate::ui::fx::{self, Dialog};
 
 struct TextDoc {
     text: String,
@@ -63,7 +65,7 @@ pub struct QuickEditor {
     path: Option<PathBuf>,
     loading: bool,
     content: Content,
-    prompt: Option<Prompt>,
+    prompt: Dialog<Prompt>,
     after_save: Option<Prompt>,
     message: Option<String>,
 }
@@ -94,7 +96,7 @@ impl QuickEditor {
             path: None,
             loading: false,
             content: Content::Empty,
-            prompt: None,
+            prompt: Dialog::new(),
             after_save: None,
             message: None,
         }
@@ -119,7 +121,7 @@ impl QuickEditor {
     pub fn open_file(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.open = true;
         if self.dirty() && self.path.as_deref() != Some(path.as_path()) {
-            self.prompt = Some(Prompt::Switch(path));
+            self.prompt.open(Prompt::Switch(path));
             return;
         }
         self.start_load(ctx, path);
@@ -127,7 +129,7 @@ impl QuickEditor {
 
     /// Suivi de la sélection : ignoré si des modifications sont en cours.
     pub fn follow(&mut self, ctx: &egui::Context, path: PathBuf) {
-        if !self.open || self.dirty() || self.prompt.is_some() || self.path.as_deref() == Some(path.as_path()) {
+        if !self.open || self.dirty() || self.prompt.is_open() || self.path.as_deref() == Some(path.as_path()) {
             return;
         }
         self.start_load(ctx, path);
@@ -135,7 +137,7 @@ impl QuickEditor {
 
     pub fn request_close(&mut self) {
         if self.dirty() {
-            self.prompt = Some(Prompt::Close);
+            self.prompt.open(Prompt::Close);
         } else {
             self.close();
         }
@@ -147,7 +149,7 @@ impl QuickEditor {
         self.loading = false;
         self.content = Content::Empty;
         self.path = None;
-        self.prompt = None;
+        self.prompt.close();
         self.message = None;
     }
 
@@ -230,7 +232,7 @@ impl QuickEditor {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, numbers: bool) {
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
 
@@ -249,22 +251,22 @@ impl QuickEditor {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Aperçu rapide".to_string());
 
+        let f = theme::fx();
         ui.horizontal(|ui| {
-            ui.strong(format!("{title}{}", if dirty { " ●" } else { "" }));
+            ui.label(RichText::new(format!("{title}{}", if dirty { " ●" } else { "" })).strong().size(14.5).color(f.pal.text));
             if loading {
                 ui.spinner();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("✕").on_hover_text("Fermer l'éditeur").clicked() {
+                if fx::icon_btn(ui, "✕", "Fermer l'éditeur", true).clicked() {
                     want_close = true;
                 }
                 if let Content::Text(d) = &mut self.content {
                     if !d.read_only {
-                        if ui.add_enabled(dirty, egui::Button::new("💾 Enregistrer")).on_hover_text("Ctrl+S").clicked() {
+                        if fx::glow(ui, None, 1.0, |ui| ui.add_enabled(dirty, egui::Button::new("💾 Enregistrer"))).on_hover_text("Ctrl+S").clicked() {
                             want_save = true;
                         }
-                        if ui
-                            .small_button(if d.crlf { "CRLF" } else { "LF" })
+                        if fx::glow(ui, None, 1.0, |ui| ui.small_button(if d.crlf { "CRLF" } else { "LF" }))
                             .on_hover_text("Fins de ligne — cliquer pour changer")
                             .clicked()
                         {
@@ -298,13 +300,13 @@ impl QuickEditor {
                     "Binaire ({}) · {}{}",
                     b.kind,
                     human_size(b.size),
-                    if b.truncated { " · premiers 64 Ko affichés" } else { "" }
+                    if b.truncated { " · aperçu tronqué" } else { "" }
                 ));
             }
             _ => {}
         }
         if let Some(m) = &self.message {
-            ui.colored_label(Color32::from_rgb(240, 110, 110), m.as_str());
+            ui.colored_label(f.pal.danger, m.as_str());
         }
         ui.separator();
 
@@ -317,9 +319,9 @@ impl QuickEditor {
                 }
             }
             Content::Error(e) => {
-                ui.colored_label(Color32::from_rgb(240, 110, 110), e.as_str());
+                ui.colored_label(f.pal.danger, e.as_str());
             }
-            Content::Text(d) => text_view(ui, d),
+            Content::Text(d) => text_view(ui, d, numbers),
             Content::Image(i) => {
                 egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                     ui.add(egui::Image::from_texture(&i.tex).shrink_to_fit());
@@ -353,47 +355,52 @@ impl QuickEditor {
             Discard,
             Cancel,
         }
-        let Some(p) = self.prompt.clone() else { return };
+        let vis = self.prompt.visibility(ctx);
+        let Some(p) = self.prompt.data().cloned() else { return };
+        let active = self.prompt.is_open();
         let mut res = None;
-        egui::Window::new("Modifications non enregistrées")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label("Le fichier a été modifié. Que souhaitez-vous faire ?");
+        fx::modal(ctx, "skript_unsaved", vis, None, |ui| {
+            ui.label(RichText::new("Modifications non enregistrées").strong().size(15.0));
+            ui.add_space(4.0);
+            ui.label("Le fichier a été modifié. Que souhaitez-vous faire ?");
+            ui.add_space(8.0);
+            ui.add_enabled_ui(active, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("Enregistrer").clicked() {
+                    if fx::button(ui, "Enregistrer").clicked() {
                         res = Some(Res::Save);
                     }
-                    if ui.button("Abandonner").clicked() {
+                    if fx::button(ui, "Abandonner").clicked() {
                         res = Some(Res::Discard);
                     }
-                    if ui.button("Annuler").clicked() {
+                    if fx::button(ui, "Annuler").clicked() {
                         res = Some(Res::Cancel);
                     }
                 });
             });
+        });
         match res {
             Some(Res::Save) => {
-                self.prompt = None;
+                self.prompt.close();
                 self.after_save = Some(p);
                 self.save(ctx);
             }
             Some(Res::Discard) => {
-                self.prompt = None;
+                self.prompt.close();
                 self.proceed(ctx, p);
             }
-            Some(Res::Cancel) => self.prompt = None,
+            Some(Res::Cancel) => self.prompt.close(),
             None => {}
         }
     }
 }
 
-fn text_view(ui: &mut egui::Ui, d: &mut TextDoc) {
+fn text_view(ui: &mut egui::Ui, d: &mut TextDoc, numbers: bool) {
     let weak = ui.visuals().weak_text_color();
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
         ui.horizontal_top(|ui| {
-            ui.add(egui::Label::new(RichText::new(d.numbers.as_str()).monospace().color(weak)).selectable(false));
+            if numbers {
+                ui.add(egui::Label::new(RichText::new(d.numbers.as_str()).monospace().color(weak)).selectable(false));
+            }
             if d.read_only {
                 let mut s: &str = &d.text;
                 ui.add(

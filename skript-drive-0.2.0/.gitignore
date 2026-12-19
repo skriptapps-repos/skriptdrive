@@ -1,0 +1,4 @@
+/target
+/dist
+# généré par build.rs (utilisé par Inno Setup)
+/assets/app.ico

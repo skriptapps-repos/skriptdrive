@@ -4,11 +4,14 @@ use eframe::egui::Pos2;
 
 use crate::core::fs_reader::SortKey;
 
+pub mod changelog_ui;
 pub mod context_popup;
 pub mod file_list;
+pub mod fx;
 pub mod layout;
 pub mod quick_editor;
-// À venir : sidebar, address_bar, task_manager, command_palette, keybindings
+pub mod settings_ui;
+// À venir : address_bar, task_manager, command_palette, keybindings
 
 /// Intentions émises par l'UI pendant le rendu ; `SkriptDrive::apply` les exécute ensuite
 /// (évite tout conflit d'emprunts pendant le dessin).
@@ -43,5 +46,12 @@ pub enum Action {
     RemoveFavorite(PathBuf),
     ToggleSplit,
     ToggleHidden,
+    ToggleSidebar,
     ToggleEditor,
+    OpenSettings,
+    OpenChangelog,
+    /// Ouvre le dossier des paramètres dans l'Explorateur.
+    OpenConfigDir,
+    /// Relance l'application (réglages « au prochain lancement »).
+    Restart,
 }

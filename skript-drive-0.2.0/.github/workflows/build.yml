@@ -57,6 +57,15 @@ jobs:
           & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "installer\setup.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC a échoué ($LASTEXITCODE)" }
 
+      - name: Notes de version (CHANGELOG.md)
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $txt = Get-Content CHANGELOG.md -Raw -Encoding UTF8
+          $m = [regex]::Match($txt, "(?ms)^## \[$([regex]::Escape($v))\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)")
+          if ($m.Success) { $notes = $m.Groups[1].Value.Trim() } else { $notes = "Voir CHANGELOG.md" }
+          Set-Content -Path dist/notes.md -Value $notes -Encoding UTF8
+
       - name: Artefacts
         uses: actions/upload-artifact@v4
         with:
@@ -73,4 +82,4 @@ jobs:
           files: |
             dist/skript-drive-portable.exe
             dist/skript-drive-setup.exe
-          generate_release_notes: true
+          body_path: dist/notes.md
